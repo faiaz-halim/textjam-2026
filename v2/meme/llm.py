@@ -1,9 +1,9 @@
-"""LLM integration for dynamic comic panel selection via OpenRouter.
+"""LLM integration for dynamic comic panel selection via OpenCode Zen.
 
-Connects to the OpenRouter API to understand joke structure, split it into panels,
+Connects to the OpenCode Zen API to understand joke structure, split it into panels,
 choose appropriate rage comic characters, and generate conversation-style bubbles.
 
-When OpenRouter is unavailable (e.g. no API key), consumers fall back to the keyword-based
+When Zen is unavailable (e.g. no API key), consumers fall back to the keyword-based
 :func:`meme.characters.assign_character`.
 """
 
@@ -16,8 +16,8 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
+ZEN_BASE_URL = "https://opencode.ai/zen/v1"
+ZEN_MODEL = "deepseek-v4-flash-free"
 
 PANEL_SPLIT_PROMPT = """Analyze the joke and create a 3-4 panel rage comic strip.
 
@@ -80,7 +80,7 @@ def _build_joke_text(joke: dict) -> str:
 
 def _is_llm_configured() -> bool:
     import os
-    return bool(os.environ.get("OPENROUTER_API_KEY"))
+    return bool(os.environ.get("OPENCODE_ZEN_KEY"))
 
 
 JOKE_GENERATION_PROMPT = """Generate a brand new, highly original, and genuinely funny joke.
@@ -90,6 +90,47 @@ Topic/Category constraints: {topic}
 Return ONLY valid JSON in this exact format:
 {{"setup": "The first part of the joke...", "delivery": "The punchline..."}}
 """
+
+def _response_text(msg: object) -> str:
+    """Extract text from a chat completion message, handling reasoning models.
+
+    DeepSeek reasoning models put chain-of-thought in ``reasoning_content``
+    and the final answer in ``content``.  If ``content`` is empty, fall back
+    to ``reasoning_content`` so we still get output when the model runs out of
+    token budget mid-reasoning.
+    """
+    content: str = getattr(msg, "content", "") or ""
+    if content.strip():
+        return content
+    reasoning: str = getattr(msg, "reasoning_content", None) or ""
+    return reasoning
+
+
+def _extract_json_from_text(text: str) -> Optional[str]:
+    """Extract the first JSON object ``{...}`` from *text*.
+
+    Handles cases where a reasoning model wraps the JSON in prose or markdown.
+    """
+    import re
+
+    if "```" in text:
+        for block in text.split("```"):
+            block = block.strip()
+            if block.startswith("json"):
+                block = block.removeprefix("json").strip()
+            if block.startswith("{"):
+                return block
+
+    m = re.search(r"\{[^{}]*\"setup\"[^{}]*\}", text, re.DOTALL)
+    if m:
+        return m.group()
+
+    m = re.search(r"\{[^{}]*\}", text, re.DOTALL)
+    if m:
+        return m.group()
+
+    return None
+
 
 def generate_joke(topic: str) -> Optional[dict]:
     """Generate a fresh joke using the LLM if configured."""
@@ -102,37 +143,42 @@ def generate_joke(topic: str) -> Optional[dict]:
         from rich.console import Console
 
         client = OpenAI(
-            base_url=OPENROUTER_BASE_URL,
-            api_key=os.environ.get("OPENROUTER_API_KEY")
+            base_url=ZEN_BASE_URL,
+            api_key=os.environ.get("OPENCODE_ZEN_KEY")
         )
 
         console = Console(stderr=True)
         system_prompt = JOKE_GENERATION_PROMPT.format(topic=topic or "Any topic, make it funny")
-        
+
         with console.status("Generating fresh joke via AI...", spinner="dots"):
             response = client.chat.completions.create(
-                model=OPENROUTER_MODEL,
+                model=ZEN_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": "Generate a joke now."},
                 ],
                 temperature=0.9,
-                max_tokens=200,
+                max_tokens=1024,
             )
-        raw = response.choices[0].message.content.strip()
-        
-        if "```" in raw:
-            parts = raw.split("```")
-            for part in parts:
-                part = part.strip()
-                if part.startswith("{") or part.startswith("json"):
-                    candidate = part.removeprefix("json").strip()
-                    if candidate.startswith("{"):
-                        raw = candidate
-                        break
-        
-        data = json.loads(raw)
-        if "setup" in data and "delivery" in data:
+        raw = _response_text(response.choices[0].message).strip()
+
+        if not raw:
+            logger.warning("LLM returned empty response")
+            return None
+
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            extracted = _extract_json_from_text(raw)
+            if extracted:
+                try:
+                    data = json.loads(extracted)
+                except json.JSONDecodeError:
+                    data = None
+            else:
+                data = None
+
+        if data and "setup" in data and "delivery" in data:
             return {
                 "source": "llm",
                 "category": topic or "ai",
@@ -151,7 +197,7 @@ def _call_llm(joke_text: str) -> Optional[str]:
     Returns ``None`` when the server is unreachable or an error occurs.
     """
     if not _is_llm_configured():
-        logger.info("OPENROUTER_API_KEY not set — skipping LLM panel selection")
+        logger.info("OPENCODE_ZEN_KEY not set — skipping LLM panel selection")
         return None
 
     try:
@@ -160,23 +206,23 @@ def _call_llm(joke_text: str) -> Optional[str]:
         from rich.console import Console
 
         client = OpenAI(
-            base_url=OPENROUTER_BASE_URL,
-            api_key=os.environ.get("OPENROUTER_API_KEY")
+            base_url=ZEN_BASE_URL,
+            api_key=os.environ.get("OPENCODE_ZEN_KEY")
         )
 
         console = Console(stderr=True)
         user_prompt = f"Joke:\n{joke_text}\n\nOutput:"
         with console.status("Analyzing joke structure...", spinner="dots"):
             response = client.chat.completions.create(
-                model=OPENROUTER_MODEL,
+                model=ZEN_MODEL,
                 messages=[
                     {"role": "system", "content": PANEL_SPLIT_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=0.7,
-                max_tokens=512,
+                max_tokens=1024,
             )
-        return response.choices[0].message.content.strip()
+        return _response_text(response.choices[0].message).strip()
     except Exception as e:
         logger.warning("LLM call failed: %s", e)
         return None

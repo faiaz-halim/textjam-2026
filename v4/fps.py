@@ -727,7 +727,7 @@ LEVELS = [
     {
         'name': 'The Underhalls', 'subtitle': 'Tech Base \u2014 Brown & Green',
         'map': MAP1, 'start_x': 2.5, 'start_y': 2.5, 'start_angle': 0.0,
-        'enemy_spawns': [(6.5, 6.5), (17.5, 5.5), (6.5, 17.5), (17.5, 17.5), (12.5, 12.5)],
+        'enemy_spawns': [(6.5, 6.5), (17.5, 5.5), (6.5, 17.5), (21.5, 14.5), (12.5, 12.5)],
         'enemy_type': 0,
         'pickups': [(4.5, 8.5, 'health'), (12.5, 17.5, 'health'), (18.5, 12.5, 'health'), (11.5, 5.5, 'health')],
         'walls': {1: ('#', CP_LV1_WALL1, 1.0), 2: ('&', CP_LV1_WALL2, 1.0), 3: ('%', CP_LV1_WALL3, 1.0), 4: ('@', CP_LV1_WALL4, 1.0), 5: ('=', CP_LV1_WALL5, 0.5)},

@@ -90,33 +90,90 @@ def _build_fallback_panels(joke: dict) -> list[dict]:
     ]
 
 
+def _normalize_art(art: str, target_w: int, target_h: int) -> str:
+    """Pad or crop ASCII art to uniform dimensions, centered both axes."""
+    lines = [l.strip() for l in art.strip("\n").split("\n")]
+
+    # --- height ---
+    if len(lines) > target_h:
+        diff = len(lines) - target_h
+        top_crop = diff // 2
+        lines = lines[top_crop : top_crop + target_h]
+    else:
+        diff = target_h - len(lines)
+        top_pad = diff // 2
+        bottom_pad = diff - top_pad
+        lines = [""] * top_pad + lines + [""] * bottom_pad
+
+    # --- width ---
+    result: list[str] = []
+    for line in lines:
+        if len(line) > target_w:
+            diff = len(line) - target_w
+            left_crop = diff // 2
+            result.append(line[left_crop : left_crop + target_w])
+        else:
+            diff = target_w - len(line)
+            left_pad = diff // 2
+            right_pad = diff - left_pad
+            result.append(" " * left_pad + line + " " * right_pad)
+
+    return "\n".join(result)
+
+
 def render_panels(
     joke: dict, panels: list[dict], color: bool = True
 ) -> str:
-    """Render a comic strip with *N* dynamic panels."""
-    panel_width = min(shutil.get_terminal_size().columns, 140)
+    """Render a comic strip with *N* dynamic panels.
 
-    def wrap_text(text: str) -> str:
-        return textwrap.fill(text, width=panel_width - 4)
+    All character art is normalised to uniform size so that every
+    panel (row) occupies the same screen area.
+    """
+    terminal_width = shutil.get_terminal_size().columns
+    panel_width = min(terminal_width, 140)
+
+    # --- collect arts & measure natural dimensions ---
+    arts: list[str] = []
+    max_w = 0
+    max_h = 0
+    for entry in panels:
+        char = get_character(entry["character"])
+        art = char.get("art", "")
+        lines = art.strip("\n").split("\n")
+        stripped = [l.strip() for l in lines]
+        h = len(stripped)
+        w = max((len(l) for l in stripped), default=0)
+        max_w = max(max_w, w)
+        max_h = max(max_h, h)
+        arts.append("\n".join(stripped))
+
+    # Normalise all art to the widest panel's width, capped at ~45% of terminal
+    # so both columns stay balanced.
+    art_content_w = min(max_w, int(panel_width * 0.45))
+    art_content_w = max(art_content_w, 30)    # at least 30
+    def _wrap(text: str, w: int) -> str:
+        return textwrap.fill(text, width=w) if text else ""
 
     rows: list[Layout] = []
-    for entry in panels:
+    for i, entry in enumerate(panels):
         char = get_character(entry["character"])
         char_color = char.get("color", "white")
         char_name = char.get("name", entry["character"])
-        char_art = char.get("art", "")
+
+        normalised = _normalize_art(arts[i], art_content_w, max_h)
 
         speech_text = entry.get("speech") or ""
         speech_bubble = Panel(
-            wrap_text(speech_text) if speech_text else "",
+            _wrap(speech_text, art_content_w),
             box=box.ROUNDED,
             title=char_name,
             title_align="left",
         )
         char_display = Panel(
-            char_art,
+            normalised,
             title=char_name,
             border_style=char_color,
+            padding=0,
         )
 
         row = Layout()
@@ -128,26 +185,24 @@ def render_panels(
         row["art"].update(char_display)
         rows.append(row)
 
-    layout = Layout()
     if not rows:
         return ""
 
-    if len(rows) == 1:
-        layout.update(rows[0])
-    else:
-        layout.split_column(
-            *(Layout(row, ratio=1) for row in rows)
-        )
-
+    row_h = max_h + 4
     console = Console(
         force_terminal=True,
         width=panel_width,
+        height=row_h,
         no_color=not color,
     )
-    with console.capture() as capture:
-        console.print(layout)
 
-    return capture.get()
+    output_parts: list[str] = []
+    for row in rows:
+        with console.capture() as capture:
+            console.print(row)
+        output_parts.append(capture.get().rstrip("\n"))
+
+    return "\n".join(output_parts)
 
 
 def render_comic(

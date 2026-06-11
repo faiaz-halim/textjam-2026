@@ -76,17 +76,17 @@ python -m meme -t science
 
 ## Topics
 
-| Topic | API source | Category |
-|-------|-----------|----------|
-| `programmer` | JokeAPI | Programming |
-| `dad` | icanhazdadjoke | Dad jokes |
-| `pun` | JokeAPI | Pun |
-| `dark` | JokeAPI | Dark |
-| `general` | JokeAPI | Any |
-| `random` | JokeAPI | Any |
-| `science`, `food`, `animal`, ... | icanhazdadjoke | Topic search |
+| Topic | Category |
+|-------|----------|
+| `programmer` | Programming |
+| `dad` | Dad jokes |
+| `pun` | Pun |
+| `dark` | Dark |
+| `general` | Any |
+| `random` | Any |
+| `science`, `food`, `animal`, ... | Topic search |
 
-Unknown topics fall back to search. If all APIs fail, 10 bundled offline jokes are used.
+Topics route to all available APIs in the fallback chain (see below). Unknown topics search across all sources.
 
 ## Characters
 
@@ -107,11 +107,24 @@ Characters auto-assign based on joke sentiment. Override with `--character`.
 
 ## Joke fallback chain
 
-```
-JokeAPI (v2.jokeapi.dev)  →  icanhazdadjoke  →  disk cache (~/.meme/cache/)  →  10 bundled fallback jokes
-```
+Jokes are fetched in priority order (retries up to 5 times):
+
+| Priority | Source | Description |
+|----------|--------|-------------|
+| 1 | **LLM** (OpenCode Zen) | Generates a fresh joke via `deepseek-v4-flash-free` when `OPENCODE_ZEN_KEY` is set |
+| 2 | **Disk cache** | Previously fetched jokes matching the topic (unseen only) |
+| 3 | **Groandeck** ([groandeck.com](https://groandeck.com)) | Crowd-sourced jokes with setup/punchline format |
+| 4 | **JokeAPI** ([v2.jokeapi.dev](https://v2.jokeapi.dev/)) | Categorized joke database (Programming, Dark, Pun, Any) |
+| 5 | **Official Joke API** ([official-joke-api.appspot.com](https://official-joke-api.appspot.com/)) | Simple setup/punchline joke API |
+| 6 | **icanhazdadjoke** ([icanhazdadjoke.com](https://icanhazdadjoke.com/)) | Dad joke database |
+| 7 | **Disk cache** (all) | Any cached joke, even if previously seen |
+| 8 | **Bundled fallback** | 10 offline jokes bundled in `fallback.py` |
 
 Cache lives at `~/.meme/cache/jokes.json` with a 1-hour TTL.
+
+### Panel generation
+
+Jokes are also processed by the LLM (if configured) to split into 3-4 comic panels with unique character assignments per panel. Falls back to keyword-based sentiment analysis (`meme/characters.py`) when Zen is unavailable.
 
 ## Project structure
 
@@ -131,4 +144,9 @@ meme/
 
 Built with [Rich](https://github.com/Textualize/rich) for terminal rendering,
 [Typer](https://github.com/fastapi/typer) for CLI, and
-[JokeAPI](https://v2.jokeapi.dev/) + [icanhazdadjoke](https://icanhazdadjoke.com/) for jokes.
+[OpenCode Zen](https://opencode.ai/docs/zen/) (DeepSeek V4 Flash Free) for LLM features.
+
+Joke sources: [JokeAPI](https://v2.jokeapi.dev/),
+[icanhazdadjoke](https://icanhazdadjoke.com/),
+[Official Joke API](https://official-joke-api.appspot.com/),
+and [Groandeck](https://groandeck.com/).

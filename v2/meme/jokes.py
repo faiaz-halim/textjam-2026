@@ -360,7 +360,14 @@ def fetch_joke(topic=None) -> dict | None:
     for _ in range(MAX_RETRIES):
         joke = None
 
-        if category is not None:
+        if joke is None:
+            from meme.llm import generate_joke
+            llm_joke = generate_joke(topic or category)
+            if llm_joke and not _is_seen(llm_joke):
+                joke = llm_joke
+                _write_cache([joke])
+
+        if joke is None and category is not None:
             cache_jokes = _read_cache()
             if cache_jokes:
                 cat_matches = [
@@ -371,6 +378,13 @@ def fetch_joke(topic=None) -> dict | None:
                 if cat_matches:
                     joke = _pick_best_joke(cat_matches)
 
+        if joke is None:
+            gd_joke = _fetch_groandeck(topic)
+            if gd_joke:
+                _write_cache([gd_joke])
+                if not _is_seen(gd_joke):
+                    joke = gd_joke
+
         if joke is None and category is not None:
             fresh = _batch_fetch_jokeapi(category)
             if fresh:
@@ -380,6 +394,13 @@ def fetch_joke(topic=None) -> dict | None:
                     joke = _pick_best_joke(unseen)
                 else:
                     _write_cache(fresh)
+
+        if joke is None:
+            off_joke = _fetch_official_joke(category)
+            if off_joke:
+                _write_cache([off_joke])
+                if not _is_seen(off_joke):
+                    joke = off_joke
 
         if joke is None:
             joke = _fetch_icanhaz(topic)

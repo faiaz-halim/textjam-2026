@@ -1,284 +1,219 @@
 #!/usr/bin/env python3
 """
 ascii_chat.py — Terminal chat that generates ASCII art from your prompts.
-Uses DeepSeek V4 Flash (free) via OpenCode Zen API.
+DeepSeek V4 Flash Free writes Python code that renders the art,
+then LM Studio (lfm2.5-vl-1.6b) verifies the output.
 """
 
-import subprocess
 import shutil
-import sys
 import os
 import re
-import tempfile
-
-MODEL = "opencode/deepseek-v4-flash-free"
-OPENCODE_BIN = os.path.expanduser("~/.opencode/bin/opencode")
-
-
-def strip_ansi(text):
-    return re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', text)
-
-
-def clean_output(raw):
-    text = raw.replace('\r\n', '\n').replace('\r', '\n')
-    text = strip_ansi(text)
-    lines = text.split('\n')
-    cleaned = []
-    for line in lines:
-        s = line.strip()
-        if not s or 'Sisyphus' in s or s == '^D':
-            continue
-        cleaned.append(line.rstrip())
-    return '\n'.join(cleaned).strip()
-
-
-import os
+import subprocess
 import json
 import urllib.request
-import urllib.error
+import tempfile
+from collections import Counter
 
-# Load .env file manually to avoid external dependencies
-if os.path.exists('.env'):
-    with open('.env', 'r') as _f:
-        for _line in _f:
-            _line = _line.strip()
-            if _line and not _line.startswith('#') and '=' in _line:
-                _k, _v = _line.split('=', 1)
-                os.environ[_k.strip()] = _v.strip().strip("'").strip('"')
+OPENCODE_BIN = "/home/faiaz/.opencode/bin/opencode"
+VERIFIER_MODEL = "lfm2.5-vl-1.6b"
+LMSTUDIO_URL = "http://localhost:1234/v1/chat/completions"
+MAX_ATTEMPTS = 8
 
-OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+CODE_PROMPT = (
+    "Write a simple Python script that prints ASCII art of {subject}. "
+    "Use only print() statements with string literals — no loops, no imports. "
+    "Make the art about 40 characters wide and 15-25 lines tall. "
+    "Use characters like / \\ | _ - . O o * + for outlines and details. "
+    "Output ONLY the Python code wrapped in a ```python block."
+)
 
-def run_llm(prompt_text):
-    prompt_msgs = [{"role": "user", "content": prompt_text}]
-    
+
+def extract_python_code(raw):
+    """Extract Python code from ```python block, or ``` block as fallback."""
+    if not raw:
+        return None
+    blocks = re.findall(r'```python\s*\n(.*?)```', raw, re.DOTALL)
+    if blocks:
+        return blocks[-1].strip()
+    blocks = re.findall(r'```\s*\n(.*?)```', raw, re.DOTALL)
+    if blocks:
+        return blocks[-1].strip()
+    return None
+
+
+def run_python_code(code):
+    tmp_path = None
     try:
-        url = "https://openrouter.ai/api/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-            "Content-Type": "application/json"
-        }
-        data = json.dumps({
-            "model": "google/gemma-4-31b-it:free",
-            "messages": prompt_msgs
-        }).encode("utf-8")
-        
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=60) as response:
-            result = json.loads(response.read().decode('utf-8'))
-            return result['choices'][0]['message']['content'].strip()
-    except Exception as e:
-        print(f"\n[OpenRouter failed: {e}. Falling back to LM Studio...]\n")
-    
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write(code)
+            tmp_path = f.name
+        result = subprocess.run(
+            ['python3', tmp_path],
+            capture_output=True, text=True, timeout=30
+        )
+        if result.returncode != 0:
+            return None
+        return result.stdout.strip() or None
+    except subprocess.TimeoutExpired:
+        return None
+    except Exception:
+        return None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def call_zen_binary(prompt_text):
     try:
-        url = "http://localhost:1234/v1/chat/completions"
-        headers = {
-            "Content-Type": "application/json"
-        }
-        data = json.dumps({
-            "model": "google/gemma-4-12b",
-            "messages": prompt_msgs
-        }).encode("utf-8")
-        
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=60) as response:
-            result = json.loads(response.read().decode('utf-8'))
-            return result['choices'][0]['message']['content'].strip()
+        env = {**os.environ, "HOME": "/home/faiaz"}
+        result = subprocess.run(
+            [OPENCODE_BIN, "run", prompt_text,
+             "--model", "opencode/deepseek-v4-flash-free"],
+            capture_output=True, text=True, timeout=300,
+            env=env
+        )
+        raw = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', result.stdout + result.stderr)
+        lines = raw.splitlines()
+        lines = [l for l in lines if not l.strip().startswith('> Sisyphus')]
+        return '\n'.join(lines).strip()
     except Exception as e:
-        print(f"\n[LM Studio failed: {e}.]\n")
+        print(f"\n[Zen binary failed: {e}]\n")
         return None
 
 
+def call_lmstudio(prompt_text, model, max_tokens=2048, temperature=0.7):
+    try:
+        headers = {"Content-Type": "application/json"}
+        data = json.dumps({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt_text}],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }).encode("utf-8")
+        req = urllib.request.Request(LMSTUDIO_URL, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+            msg = result["choices"][0]["message"]
+            content = (msg.get("content") or "").strip()
+            reasoning = (msg.get("reasoning_content") or "").strip()
+            combined = (content + "\n" + reasoning).strip()
+            return combined or None
+    except Exception as e:
+        print(f"\n[LM Studio ({model}) failed: {e}]\n")
+        return None
 
-# ─── Face templates ──────────────────────────────────────────────────────────
 
-FACE_GLASSES = r"""
-    .--============--.
-  //============-=====\\
- //     |        |     \\
-||  (O-O)       (O-O)   ||
-||   ...         ...    ||
-||   --|    |    |--    ||
-||     |    |    |      ||
- \\   / \  / \  / \    //
-  \\_/   \/   \/   \__//
-    \   --______--   /
-     \ /   ____  \ /
-      \   /    \  /
-      _\  \____/ /_
-    _/ |________| \_
-   /   |________|   \
-  |    |________|    |
-  |____|________|____|
-  |||| |||||||| ||||||
-  |||| |||||||| ||||||"""
+def verify_art(art, prompt):
+    check_text = (
+        f"You are an ASCII art judge. Does this ASCII art depict \"{prompt}\"?\n\n"
+        f"{art}\n\n"
+        "Answer with only YES or NO."
+    )
+    result = call_lmstudio(check_text, model=VERIFIER_MODEL, max_tokens=64, temperature=0.2)
+    return result is not None and "YES" in result.upper()
 
-FACE_GLASSES_SMILE = r"""
-    .--============--.
-  //============-=====\\
- //     |        |     \\
-||  (O-O)       (O-O)   ||
-||   ...         ...    ||
-||   --|  \  /  |--    ||
-||     |   \/   |      ||
- \\   / \      / \    //
-  \\_/   \    /   \__//
-    \     \__/       /
-     \   / ____\    /
-      \  / /  \ \_/
-      _\/  \__/  /_
-    _/ |________| \_
-   /   |________|   \
-  |    |________|    |
-  |____|________|____|
-  |||| |||||||| ||||||
-  |||| |||||||| ||||||"""
 
-FACE_PLAIN = r"""
-       .--=======--.
-     //======-======\\
-    //   |     |     \\
-   ||  (|)     (|)    |
-   ||   '       '     |
-   ||   --|   |--     |
-   ||     |   |       |
-    \\   / \ / \     //
-     \\_/   \/   \__//
-      \    __      /
-       \  /  \   _/
-       _\/ __ \_/_
-     _/ |_/  \_| \_
-    /   |______|   \
-   |    |______|    |
-   |____|______|____|
-   |||| |||||| ||||
-   |||| |||||| ||||"""
+def is_blob(art):
+    """Detect if ASCII art is a generic blob rather than a recognizable subject."""
+    if not art:
+        return True
+    lines = [l.rstrip() for l in art.splitlines() if l.strip()]
+    if len(lines) < 3:
+        return True
 
-FACE_WOMAN = r"""
-      .--===========--.
-    //====--=====--====\\
-   //    |         |    \\
-  || (O) |   (O)   | (O) ||
-  ||  '  |    '    |  '  ||
-  ||  --_|  \ /   _|--  ||
-  ||    _|   V    |_     ||
-   \\  / \_     _/ \    //
-    \\/    \___/    \__//
-     \    /     \    /
-      \  /  ___  \  /
-      _\/  /   \  \/_
-    _/ |__|     |__| \_
-   /   |___________|   \
-  |    |___________|    |
-  |____|___________|____|
-  ||||  |||||||  ||||||
-  ||||  |||||||  ||||||"""
+    chars = [c for c in art if c not in (' ', '\n', '\t')]
+    if not chars:
+        return True
 
-FACES = {
-    "glasses": FACE_GLASSES,
-    "glasses_smile": FACE_GLASSES_SMILE,
-    "plain": FACE_PLAIN,
-    "woman": FACE_WOMAN,
-}
+    unique_chars = set(chars)
+    if len(unique_chars) < 3:
+        return True
 
-CAT = [
-'      /\\_/\\',
-'     ( o.o )',
-'      > ^ <',
-'     /     \\',
-'    /       \\',
-'   /         \\',
-'  /    ___    \\',
-' /    /   \\    \\',
-'/____/     \\____\\',
-]
+    char_counts = Counter(chars)
+    most_common_char, most_common_count = char_counts.most_common(1)[0]
+    if (most_common_count / len(chars)) > 0.60 and most_common_char in ('%', '#', '@', '*', '='):
+        return True
 
-TREE = [
-'         @@@',
-'        @@@@@',
-'       @@@@@@@',
-'      @@@@@@@@@',
-'     @@@@@@@@@@@',
-'    @@@@@@@@@@@@@',
-'   @@@@@@@@@@@@@@@',
-'  @@@@@@@@@@@@@@@@@',
-' @@@@@@@@@@@@@@@@@@@',
-'        |||||',
-'        |||||',
-'        |||||',
-'       /|||||\\',
-'      //|||||\\\\',
-'     ///|||||\\\\\\',
-'        |||||',
-'        |||||',
-'     ___|||||___',
-'    /    |||    \\',
-'   /     |||     \\',
-'  /______|||______\\',
-]
+    detail_lines = 0
+    for line in lines:
+        s = line.strip()
+        if len(s) < 2:
+            continue
+        line_chars = set(c for c in s if c != ' ')
+        if len(line_chars) >= 3:
+            detail_lines += 1
+            continue
+        for i in range(1, len(s) - 1):
+            if s[i] == ' ' and s[i - 1] != ' ' and s[i + 1] != ' ':
+                detail_lines += 1
+                break
 
-HOUSE = [
-'        /\\',
-'       /  \\',
-'      /    \\',
-'     /______\\',
-'     |  []  |',
-'     |      |',
-'     |  __  |',
-'     | |  | |',
-'     |_|__|_|',
-'    /   ||   \\',
-'   /    ||    \\',
-'  /_____||_____\\',
-'  |  __  ||  __ |',
-'  | |  | || |  ||',
-'  |_|__|_||_|__||',
-]
+    if detail_lines / max(len(lines), 1) < 0.3:
+        return True
 
-SCENES = {
-    "tree": "\n".join(TREE),
-    "cat": "\n".join(CAT),
-    "house": "\n".join(HOUSE),
-}
+    return False
 
 
 def generate_ascii(prompt):
-    pl = prompt.lower()
+    code = None
+    art = None
 
-    face_kw = ['man', 'woman', 'boy', 'girl', 'person', 'guy', 'face',
-               'portrait', 'head', 'glasses', 'spectacles', 'hair',
-               'beard', 'mustache', 'bald', 'smiling', 'child']
-    if any(k in pl for k in face_kw):
-        has_glasses = 'glasses' in pl or 'spectacles' in pl or 'round' in pl
-        has_smile = 'smil' in pl or 'happy' in pl
-        is_woman = 'woman' in pl or 'girl' in pl or 'lady' in pl or 'female' in pl
-        if is_woman:
-            return FACES["woman"]
-        elif has_glasses and has_smile:
-            return FACES["glasses_smile"]
-        elif has_glasses:
-            return FACES["glasses"]
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        if attempt == 1:
+            prompt_text = CODE_PROMPT.format(subject=prompt)
         else:
-            return FACES["plain"]
+            prev_art_preview = art[:200] if art else "(none)"
+            prompt_text = (
+                f"The previous Python code didn't produce recognizable ASCII art of \"{prompt}\".\n"
+                f"Write improved Python code that creates recognizable ASCII art of {prompt}.\n"
+                f"Use clearer outlines, distinctive features, and proper proportions.\n"
+                f"Only use print() statements. No imports.\n"
+                f"Output ONLY the Python code in a ```python block.\n\n"
+                f"Previous code:\n{code}\n\n"
+                f"Output of previous code:\n{prev_art_preview}"
+            )
 
-    for key, kws in {"tree": ['tree', 'forest', 'plant'],
-                     "cat": ['cat', 'kitten', 'kitty'],
-                     "house": ['house', 'home', 'building']}.items():
-        if any(k in pl for k in kws):
-            return SCENES[key]
+        raw = call_zen_binary(prompt_text)
+        new_code = extract_python_code(raw)
+        if not new_code:
+            print(f"\n[Attempt {attempt}/{MAX_ATTEMPTS}: no valid code extracted, retrying...]\n")
+            continue
+        code = new_code
 
-    art = run_llm(
-        "ASCII art of: " + prompt + "\n"
-        "Use @%#*+=-:. characters (@=dark to .=light). "
-        "~35 chars wide. Return ONLY the art."
-    )
-    return art if art else "Could not generate ASCII art."
+        art = run_python_code(code)
+        if not art:
+            print(f"\n[Attempt {attempt}/{MAX_ATTEMPTS}: code error, retrying...]\n")
+            continue
+
+        if is_blob(art):
+            print(f"\n[Attempt {attempt}/{MAX_ATTEMPTS}: blob detected, retrying...]\n")
+            continue
+
+        if verify_art(art, prompt):
+            break
+
+        print(f"\n[Attempt {attempt}/{MAX_ATTEMPTS}: didn't match '{prompt}', retrying...]\n")
+    else:
+        return f"Could not generate satisfactory ASCII art for '{prompt}' after {MAX_ATTEMPTS} attempts."
+
+    tw = shutil.get_terminal_size().columns
+    padded = []
+    for line in art.splitlines():
+        pad = (tw - len(line.rstrip())) // 2
+        padded.append(' ' * max(pad, 0) + line.rstrip())
+    return '\n'.join(padded)
 
 
 def main():
     tw = shutil.get_terminal_size().columns
     print("=" * tw)
     print("  ASCII Art Generator")
-    print(f"  Model: {MODEL}")
+    print("  DeepSeek V4 Flash Free writes Python code \u2192 runs it \u2192 produces art")
+    print(f"  Verification: {VERIFIER_MODEL} (via LM Studio)")
+    print(f"  Max attempts per prompt: {MAX_ATTEMPTS}")
     print("  Type 'exit' or 'quit' to stop")
     print("=" * tw)
     print()

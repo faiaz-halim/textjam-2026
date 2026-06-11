@@ -3,8 +3,8 @@ set -e
 
 cd "$(dirname "$0")"
 
-# Load OpenRouter API key from ~/.meme/.env if not already set
-if [ -z "$OPENROUTER_API_KEY" ] && [ -f "$HOME/.meme/.env" ]; then
+# Load OpenCode Zen API key from ~/.meme/.env if not already set
+if [ -z "$OPENCODE_ZEN_KEY" ] && [ -f "$HOME/.meme/.env" ]; then
     source "$HOME/.meme/.env"
 fi
 
