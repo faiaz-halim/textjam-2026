@@ -1152,8 +1152,8 @@ class Game:
         curses.init_pair(CP_BOSS_HP,     curses.COLOR_RED,     -1)
         curses.init_pair(CP_BOSS_NAME,   curses.COLOR_YELLOW,  -1)
         curses.init_pair(CP_BOSS_PHASE,  curses.COLOR_MAGENTA, -1)
-        curses.init_pair(CP_DOOR,        curses.COLOR_YELLOW,  -1)
-        curses.init_pair(CP_DOOR_GLOW,   curses.COLOR_GREEN,   -1)
+        curses.init_pair(CP_DOOR,        curses.COLOR_MAGENTA, -1)
+        curses.init_pair(CP_DOOR_GLOW,   curses.COLOR_CYAN,    -1)
 
         # Level 1: Underhalls
         curses.init_pair(CP_LV1_WALL1, curses.COLOR_WHITE,   -1)
@@ -1610,7 +1610,9 @@ class Game:
                 self.music.stop()
                 if self.current_level < len(LEVELS) - 1:
                     self.completed_levels[self.current_level] = True
-                    self.state = "win"
+                    self.sound.play('win')
+                    self.reset_for_level(self.current_level + 1)
+                    self.state = "playing"
                 else:
                     self.completed_levels[self.current_level] = True
                     self.game_won = True
@@ -1727,9 +1729,9 @@ class Game:
 
         # 1080p viewport centering: cap effective resolution and center
         self.view_w = min(self.w, self.target_w)
-        self.view_h = min(self.h, self.target_h)
+        self.view_h = min(self.h - 3, self.target_h)
         self.view_off_x = max(0, (self.w - self.target_w) // 2) if self.w > self.target_w else 0
-        self.view_off_y = max(0, (self.h - self.target_h) // 2) if self.h > self.target_h else 0
+        self.view_off_y = max(0, (self.h - 3 - self.target_h) // 2) if self.h - 3 > self.target_h else 0
 
         self.screen.resize(self.h, self.w)
 
@@ -2169,15 +2171,15 @@ class Game:
         if s_w < 5: s_w = 5
 
         door_sprite = [
-            "\u2588\u2588\u2550\u2550\u2550\u2550\u2588\u2588",
-            "\u2588\u2591\u2591\u2591\u2591\u2591\u2591\u2588",
-            "\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591",
-            "\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591",
-            "\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591",
-            "\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591",
-            "\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591",
-            "\u2588\u2591\u2591\u2591\u2591\u2591\u2591\u2588",
-            "\u2588\u2588\u2550\u2550\u2550\u2550\u2588\u2588",
+            " ╔════╗ ",
+            " ║EXIT║ ",
+            " ║    ║ ",
+            " ║  ° ║ ",
+            " ║    ║ ",
+            " ║    ║ ",
+            " ║    ║ ",
+            " ║    ║ ",
+            " ╚════╝ "
         ]
         s_rows = len(door_sprite)
         s_cols = len(door_sprite[0])
@@ -2233,7 +2235,7 @@ class Game:
             self.screen.set(cy + off_y, cx + off_x, '\u25c7', CP_CROSSHAIR)
 
     def _render_weapon(self):
-        """Side-angle view of a pump-action shotgun — readable profile."""
+        """3D view of a shotgun pointing forward."""
         vh = self.view_h - 1
         vw = self.view_w
         off_x = self.view_off_x
@@ -2241,66 +2243,59 @@ class Game:
         p = self.player
         recoil_off = int(p.recoil * 12) if p.recoil > 0 else 0
 
-        def make_art(barrel_ext=0, flash=False):
-            e = barrel_ext
-            bo = '\u2588' * e if e > 0 else ''
+        def make_art(flash=False):
             if flash:
                 return [
-                    f"   \u2591\u2593\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                    f"   \u2593\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                    f"\u2584\u2584\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                    f"\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                    f" \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                    "  \\\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\\ ",
-                    "  /  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  /  ",
-                    "  |   \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  |   ",
-                    "  |   \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  |   ",
-                    "  |   \u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593  |   ",
-                    "  |  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  |   ",
-                    "  |  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  |   ",
-                    "  |  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588     ",
-                    "  |  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588     ",
-                    "  |  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588     ",
+                    r"        \ ▄▄▄▄▄ /        ",
+                    r"       ▄▄ █***█ ▄▄       ",
+                    r"        / ▀▀▀▀▀ \        ",
+                    r"           ▄▄▄           ",
+                    r"          █████          ",
+                    r"         ██ 0 ██         ",
+                    r"         ██   ██         ",
+                    r"         ██   ██         ",
+                    r"        █████████        ",
+                    r"       ████   ████       ",
+                    r"      ████ ≡≡≡ ████      ",
+                    r"     ███████████████     ",
+                    r"     ████       ████     ",
+                    r"     ████       ████     ",
+                    r"     ███████████████     ",
                 ]
             return [
-                f"     \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"     \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2550\u2550\u2566\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2551  \u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593\u2593{bo}",
-                f"  \u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588{bo}",
-                f"  \u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588     ",
-                f"  \u2551 \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588     ",
-                f"  \u2551 \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588     ",
-                f" \u2551\u2551 \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588       ",
-                f" \u2551\u2551 \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588         ",
-                f" \u2551\u2551  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588           ",
-                f" \u2551\u2551   \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588             ",
-                f"\u2551\u2551\u2551    \u2588\u2588\u2588\u2588\u2588               ",
-                f"\u2551\u2551\u2551     \u2588\u2588\u2588                 ",
-                f"\u2551\u2551\u2551      \u2588\u2588                  ",
+                r"                         ",
+                r"                         ",
+                r"                         ",
+                r"           ▄▄▄           ",
+                r"          █████          ",
+                r"         ██ 0 ██         ",
+                r"         ██   ██         ",
+                r"         ██   ██         ",
+                r"        █████████        ",
+                r"       ████   ████       ",
+                r"      ████ ≡≡≡ ████      ",
+                r"     ███████████████     ",
+                r"     ████       ████     ",
+                r"     ████       ████     ",
+                r"     ███████████████     ",
             ]
 
         if p.muzzle_flash > 0:
-            gun_art = make_art(barrel_ext=4, flash=True)
+            gun_art = make_art(flash=True)
         elif p.is_reloading:
             frame = int((RELOAD_TIME - p.reload_timer) / RELOAD_TIME * 8) % 8
-            if frame < 3:
-                gun_art = make_art()
-            elif frame < 6:
-                gen = make_art()
-                gun_art = [line.replace('\u2588', '\u2591') if i > 6 else line for i, line in enumerate(gen)]
+            gen = make_art()
+            shift = frame * 2 if frame < 4 else (8 - frame) * 2
+            if shift > 0:
+                gun_art = [" " * 25] * shift + gen[:-shift]
             else:
-                gun_art = make_art()
+                gun_art = gen
         else:
             gun_art = make_art()
 
         cp = CP_MUZZLE if (p.muzzle_flash > 0) else CP_WEAPON
         start_y = off_y + vh - len(gun_art) - 1 + recoil_off
-        start_x = off_x + vw // 2 - 9
+        start_x = off_x + vw // 2 - 12
 
         for i, line in enumerate(gun_art):
             y = start_y + i
@@ -2427,10 +2422,27 @@ class Game:
         w = self.w
         p = self.player
 
-        for col in range(w):
-            self.screen.set(h - 1, col, ' ')
+        magenta_border_cp = CP_TITLE_DECOR
 
-        # Health
+        for col in range(w):
+            self.screen.set(h - 3, col, '═', magenta_border_cp)
+            self.screen.set(h - 2, col, ' ', magenta_border_cp)
+            self.screen.set(h - 1, col, '═', magenta_border_cp)
+
+        self.screen.set(h - 3, 0, '╔', magenta_border_cp)
+        self.screen.set(h - 3, w - 1, '╗', magenta_border_cp)
+        self.screen.set(h - 1, 0, '╚', magenta_border_cp)
+        self.screen.set(h - 1, w - 1, '╝', magenta_border_cp)
+        self.screen.set(h - 2, 0, '║', magenta_border_cp)
+        self.screen.set(h - 2, w - 1, '║', magenta_border_cp)
+
+        seps = [max(1, w // 4), max(2, w // 2), max(3, 3 * w // 4)]
+        for sep in seps:
+            if 0 < sep < w - 1:
+                self.screen.set(h - 3, sep, '╤', magenta_border_cp)
+                self.screen.set(h - 2, sep, '│', magenta_border_cp)
+                self.screen.set(h - 1, sep, '╧', magenta_border_cp)
+
         hp_pct = p.health / max(p.max_health, 1)
         bar_w = 8
         filled = int(bar_w * hp_pct)
@@ -2439,22 +2451,23 @@ class Game:
         if hp_pct <= 0.3: hp_color = CP_HP_RED
         elif hp_pct <= 0.6: hp_color = CP_HP_YELLOW
 
-        hp_bar = "\u2588" * filled + "\u2591" * (bar_w - filled)
+        hp_bar = "█" * filled + "░" * (bar_w - filled)
         hp_str = f"HP:{p.health:3d} [{hp_bar}]"
-        col = 1
+        col = 2
         for ch in hp_str:
-            self.screen.set(h - 1, col, ch, hp_color)
-            col += 1
+            if col < seps[0]:
+                self.screen.set(h - 2, col, ch, hp_color)
+                col += 1
 
-        # Magazine
-        col = 22
+        col = seps[0] + 2
         for ch in "MAG:":
-            self.screen.set(h - 1, col, ch, CP_HUD)
-            col += 1
+            if col < seps[1]:
+                self.screen.set(h - 2, col, ch, CP_HUD)
+                col += 1
 
         mag_bar = ""
         for i in range(MAX_MAG_SIZE):
-            mag_bar += "|" if i < p.magazine else "\u00b7"
+            mag_bar += "|" if i < p.magazine else "·"
 
         if p.is_reloading:
             mag_cp = CP_MAG_EMPTY
@@ -2470,40 +2483,32 @@ class Game:
             rel_str = f" [{mag_bar}]"
 
         for ch in rel_str:
-            self.screen.set(h - 1, col, ch, mag_cp)
-            col += 1
-
-        # Score
-        score_str = f"SCR:{p.score}"
-        col = 48
-        for ch in score_str:
-            self.screen.set(h - 1, col, ch, CP_SCORE)
-            col += 1
-
-        # Level
-        lvl_name = LEVELS[self.current_level]['name'][:10]
-        lvl_str = f"LVL:{self.current_level + 1} {lvl_name}"
-        col = 58
-        for ch in lvl_str:
-            self.screen.set(h - 1, col, ch, CP_LEVEL_SEL)
-            col += 1
-
-        # Enemy count
-        alive = sum(1 for e in self.enemies if e.alive)
-        boss_alive = self.boss and self.boss.alive
-        e_str = f"ENM:{alive}{'+BOSS' if boss_alive else ''}"
-        col = 72 if w >= 80 else 60
-        for ch in e_str:
-            if col < w:
-                self.screen.set(h - 1, col, ch, CP_HUD)
+            if col < seps[1]:
+                self.screen.set(h - 2, col, ch, mag_cp)
                 col += 1
 
-        # FPS
+        alive = sum(1 for e in self.enemies if e.alive)
+        boss_alive = self.boss and self.boss.alive
+        score_str = f"SCR:{p.score} ENM:{alive}{'+B' if boss_alive else ''}"
+        col = seps[1] + 2
+        for ch in score_str:
+            if col < seps[2]:
+                self.screen.set(h - 2, col, ch, CP_SCORE)
+                col += 1
+
+        lvl_name = LEVELS[self.current_level]['name'][:10]
+        lvl_str = f"LVL:{self.current_level + 1} {lvl_name}"
+        col = seps[2] + 2
+        for ch in lvl_str:
+            if col < w - 8:
+                self.screen.set(h - 2, col, ch, CP_LEVEL_SEL)
+                col += 1
+
         fps_str = f"FPS:{self.fps}"
         col = w - 8
         for ch in fps_str:
-            if 0 <= col < w:
-                self.screen.set(h - 1, col, ch, CP_FPS)
+            if col < w - 1:
+                self.screen.set(h - 2, col, ch, CP_FPS)
                 col += 1
 
     def _render_boss_hp(self):
@@ -2635,28 +2640,27 @@ class Game:
         w = self.w
 
         title_art = [
-            "\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557",
-            "\u2551                                              \u2551",
-            "\u2551       █████╗ ███████╗ ██████╗██╗██╗        \u2551",
-            "\u2551      ██╔══██╗██╔════╝██╔════╝██║██║        \u2551",
-            "\u2551      ███████║███████╗██║     ██║██║        \u2551",
-            "\u2551      ██╔══██║╚════██║██║     ██║██║        \u2551",
-            "\u2551      ██║  ██║███████║╚██████╗██║███████╗   \u2551",
-            "\u2551      ╚═╝  ╚═╝╚══════╝ ╚═════╝╚═╝╚══════╝   \u2551",
-            "\u2551                                              \u2551",
-            "\u2551      TERMINAL 3D RAYCASTING FPS              \u2551",
-            "\u2551      8-Bit Sound \u00b7 Door System \u00b7 Boss Battle      \u2551",
-            "\u2551                                              \u2551",
-            "\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d",
+            r"╔══════════════════════════════════════════════════════════════════╗",
+            r"║                                                                  ║",
+            r"║       ___    _____ ______________    ___                         ║",
+            r"║      /   |  / ___// ____/  _/  _/   /   |  ________  ____  ____ _║",
+            r"║     / /| |  \__ \/ /    / / / /    / /| | / ___/ _ \/ __ \/ __ `/║",
+            r"║    / ___ | ___/ / /____/ /_/ /    / ___ |/ /  /  __/ / / / /_/ / ║",
+            r"║   /_/  |_|/____/\____/___/___/   /_/  |_/_/   \___/_/ /_/\__,_/  ║",
+            r"║                                                                  ║",
+            r"║      TERMINAL 3D RAYCASTING FPS                                  ║",
+            r"║      8-Bit Sound · Door System · Boss Battle                     ║",
+            r"║                                                                  ║",
+            r"╚══════════════════════════════════════════════════════════════════╝",
         ]
 
         ty = max(0, h // 2 - 10)
         for i, line in enumerate(title_art):
             x = max(0, (w - len(line)) // 2)
             for j, ch in enumerate(line):
-                if ch in ('\u2554', '\u2557', '\u255a', '\u255d', '\u2550', '\u2551'):
+                if ch in ('╔', '╗', '╚', '╝', '═', '║'):
                     self.screen.set(ty + i, x + j, ch, CP_TITLE_DECOR)
-                elif ch == '\u2588':
+                elif 2 <= i <= 6 and ch not in (' ', '╔', '╗', '╚', '╝', '═', '║'):
                     self.screen.set(ty + i, x + j, ch, CP_MENU_TITLE)
                 elif ch != ' ':
                     self.screen.set(ty + i, x + j, ch, CP_MENU_NORM)
@@ -2690,38 +2694,50 @@ class Game:
         h = self.h
         w = self.w
 
-        header = "\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550 SELECT LEVEL \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557"
-        x = max(0, (w - len(header)) // 2)
+        header = "╔════════════ SELECT LEVEL ════════════╗"
+        footer = "╚══════════════════════════════════════╝"
+        box_w = len(header)
+        x_box = max(0, (w - box_w) // 2)
+        y_start = h // 2 - 8
+
         for i, ch in enumerate(header):
-            self.screen.set(h // 2 - 6, x + i, ch, CP_TITLE_DECOR)
+            self.screen.set(y_start, x_box + i, ch, CP_TITLE_DECOR)
+            
+        box_inner_h = len(LEVELS) * 3 - 1
+        for row in range(1, box_inner_h + 1):
+            self.screen.set(y_start + row, x_box, "║", CP_TITLE_DECOR)
+            self.screen.set(y_start + row, x_box + box_w - 1, "║", CP_TITLE_DECOR)
+
+        for i, ch in enumerate(footer):
+            self.screen.set(y_start + box_inner_h + 1, x_box + i, ch, CP_TITLE_DECOR)
 
         for li, lvl in enumerate(LEVELS):
-            comp = "\u2713" if self.completed_levels[li] else " "
+            comp = "✓" if self.completed_levels[li] else " "
             boss_tag = " [BOSS]" if lvl.get('is_boss_level') else ""
-            name = f"{comp}  Level {li + 1}: {lvl['name']}{boss_tag}"
-            sub = f"     {lvl['subtitle']}"
+            name = f"{comp} Level {li + 1}: {lvl['name']}{boss_tag}"
+            sub = f"{lvl['subtitle']}"
 
-            y = h // 2 - 4 + li * 2
-            x_name = max(0, (w - len(name)) // 2)
+            y = y_start + 1 + li * 3
+            x_text = x_box + 4
 
             if li == self.level_select_idx:
-                display = f"> {name} <"
-                for j, ch in enumerate(display):
-                    self.screen.set(y, x_name - 1 + j, ch, CP_MENU_SEL)
+                self.screen.set(y, x_text - 2, "►", CP_MENU_SEL)
+                for j, ch in enumerate(name):
+                    self.screen.set(y, x_text + j, ch, CP_MENU_SEL)
+                self.screen.set(y, x_text + len(name) + 1, "◄", CP_MENU_SEL)
                 for j, ch in enumerate(sub):
-                    self.screen.set(y + 1, x_name + 3 + j, ch, CP_KEYHINT)
+                    self.screen.set(y + 1, x_text + 3 + j, ch, CP_KEYHINT)
             else:
                 cp = CP_SCORE if self.completed_levels[li] else CP_MENU_NORM
-                display = f"  {name}  "
-                for j, ch in enumerate(display):
-                    self.screen.set(y, x_name + j, ch, cp)
+                for j, ch in enumerate(name):
+                    self.screen.set(y, x_text + j, ch, cp)
                 for j, ch in enumerate(sub):
-                    self.screen.set(y + 1, x_name + 3 + j, ch, CP_KEYHINT)
+                    self.screen.set(y + 1, x_text + 3 + j, ch, CP_KEYHINT)
 
-        controls = "\u2191/\u2193 navigate  |  Enter select  |  ESC back"
-        x = max(0, (w - len(controls)) // 2)
+        controls = "↑/↓ navigate  |  Enter select  |  ESC back"
+        x_ctrl = max(0, (w - len(controls)) // 2)
         for i, ch in enumerate(controls):
-            self.screen.set(h - 1, x + i, ch, CP_KEYHINT)
+            self.screen.set(h - 2, x_ctrl + i, ch, CP_KEYHINT)
 
     def _render_howto(self):
         self.screen.clear()
@@ -2729,37 +2745,40 @@ class Game:
         w = self.w
 
         lines = [
-            "\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550 HOW TO PLAY \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557",
-            "\u2551                                               \u2551",
-            "\u2551  --- MOVEMENT ---                             \u2551",
-            "\u2551  W A S D         Move forward/strafe/back     \u2551",
-            "\u2551  \u2191 \u2192 \u2190 \u2193        Look around (camera)          \u2551",
-            "\u2551                                               \u2551",
-            "\u2551  --- COMBAT ---                               \u2551",
-            "\u2551  SPACE           Shoot                        \u2551",
-            "\u2551  R               Reload (10-round magazines)   \u2551",
-            "\u2551                 (Infinite ammo, 10 per mag)   \u2551",
-            "\u2551                                               \u2551",
-            "\u2551  --- INTERFACE ---                            \u2551",
-            "\u2551  M               Toggle minimap               \u2551",
-            "\u2551  Q / ESC         Back to level select / quit  \u2551",
-            "\u2551                                               \u2551",
-            "\u2551  --- OBJECTIVES ---                           \u2551",
-            "\u2551  Kill all enemies in each level to advance.   \u2551",
-            "\u2551  Collect health pickups to survive.           \u2551",
-            "\u2551  Level 5 features a BOSS \u2014 defeat Chthon!     \u2551",
-            "\u2551                                               \u2551",
-            "\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d",
+            "╔════════════════════════════ HOW TO PLAY ════════════════════════════╗",
+            "║                                                                     ║",
+            "║  --- MOVEMENT ---                                                   ║",
+            "║  W A S D         Move forward / strafe left / back / strafe right   ║",
+            "║  ↑ → ↓ ←         Look around (camera)                               ║",
+            "║                                                                     ║",
+            "║  --- COMBAT ---                                                     ║",
+            "║  SPACE           Shoot                                              ║",
+            "║  R               Reload (10-round magazines)                        ║",
+            "║                  (Infinite ammo, 10 per mag)                        ║",
+            "║                                                                     ║",
+            "║  --- INTERFACE ---                                                  ║",
+            "║  M               Toggle minimap                                     ║",
+            "║  Q / ESC         Back to level select / quit                        ║",
+            "║                                                                     ║",
+            "║  --- OBJECTIVES ---                                                 ║",
+            "║  1. Kill all enemies in each level.                                 ║",
+            "║  2. The EXIT DOOR (█) appears once the area is clear!               ║",
+            "║  3. Collect health pickups to survive.                              ║",
+            "║  4. Level 5 features a BOSS — defeat Chthon!                        ║",
+            "║                                                                     ║",
+            "╚═════════════════════════════════════════════════════════════════════╝",
         ]
 
         sy = max(0, (h - len(lines)) // 2)
         for i, line in enumerate(lines):
             x = max(0, (w - len(line)) // 2)
             for j, ch in enumerate(line):
-                if ch in ('\u2554', '\u2557', '\u255a', '\u255d', '\u2550', '\u2551'):
+                if ch in ('╔', '╗', '╚', '╝', '═', '║'):
                     self.screen.set(sy + i, x + j, ch, CP_TITLE_DECOR)
                 elif ch == 'B' and 'BOSS' in line:
                     self.screen.set(sy + i, x + j, ch, CP_BOSS)
+                elif 'EXIT DOOR' in line and ch == '█':
+                    self.screen.set(sy + i, x + j, ch, CP_DOOR_GLOW)
                 else:
                     self.screen.set(sy + i, x + j, ch, CP_MENU_NORM)
 

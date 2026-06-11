@@ -32,24 +32,61 @@ def clean_output(raw):
     return '\n'.join(cleaned).strip()
 
 
-def run_opencode(prompt_text):
-    cmd = [OPENCODE_BIN, 'run', '--model', MODEL, prompt_text]
-    with tempfile.NamedTemporaryFile(suffix='.txt', delete=False, mode='w') as f:
-        script_path = f.name
+import os
+import json
+import urllib.request
+import urllib.error
+
+# Load .env file manually to avoid external dependencies
+if os.path.exists('.env'):
+    with open('.env', 'r') as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if _line and not _line.startswith('#') and '=' in _line:
+                _k, _v = _line.split('=', 1)
+                os.environ[_k.strip()] = _v.strip().strip("'").strip('"')
+
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+
+def run_llm(prompt_text):
+    prompt_msgs = [{"role": "user", "content": prompt_text}]
+    
     try:
-        subprocess.run(['script', '-q', script_path] + cmd,
-                       capture_output=False, timeout=180)
-        with open(script_path) as f:
-            raw = f.read()
-    except:
-        raw = ''
-    finally:
-        try:
-            os.unlink(script_path)
-        except:
-            pass
-    result = clean_output(raw)
-    return result if result else None
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+            "Content-Type": "application/json"
+        }
+        data = json.dumps({
+            "model": "google/gemma-4-31b-it:free",
+            "messages": prompt_msgs
+        }).encode("utf-8")
+        
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as response:
+            result = json.loads(response.read().decode('utf-8'))
+            return result['choices'][0]['message']['content'].strip()
+    except Exception as e:
+        print(f"\n[OpenRouter failed: {e}. Falling back to LM Studio...]\n")
+    
+    try:
+        url = "http://localhost:1234/v1/chat/completions"
+        headers = {
+            "Content-Type": "application/json"
+        }
+        data = json.dumps({
+            "model": "google/gemma-4-12b",
+            "messages": prompt_msgs
+        }).encode("utf-8")
+        
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as response:
+            result = json.loads(response.read().decode('utf-8'))
+            return result['choices'][0]['message']['content'].strip()
+    except Exception as e:
+        print(f"\n[LM Studio failed: {e}.]\n")
+        return None
+
 
 
 # ─── Face templates ──────────────────────────────────────────────────────────
@@ -229,7 +266,7 @@ def generate_ascii(prompt):
         if any(k in pl for k in kws):
             return SCENES[key]
 
-    art = run_opencode(
+    art = run_llm(
         "ASCII art of: " + prompt + "\n"
         "Use @%#*+=-:. characters (@=dark to .=light). "
         "~35 chars wide. Return ONLY the art."

@@ -32,12 +32,28 @@ def _build_standard_panels(
     ]
 
 
+def _split_text_at_boundary(text: str) -> tuple[str, str]:
+    """Split a single text into two parts at a natural boundary."""
+    import re
+    for sep in ("?", "!", ".", ", but", ", and", ", so", " and ", " but "):
+        idx = text.find(sep)
+        if idx != -1 and idx < len(text) - 2:
+            split_at = idx + len(sep)
+            first = text[:split_at].strip()
+            second = text[split_at:].strip()
+            if first and second and len(first) > 3 and len(second) > 3:
+                return first, second
+    return text, ""
+
+
 def _build_fallback_panels(joke: dict) -> list[dict]:
     """Build panels using keyword-based character assignment (no LLM).
 
-    For 2-part jokes, assigns separate characters to setup and delivery
-    so the comic reads like a conversation between two different characters.
+    For 2-part jokes, assigns separate characters to setup and delivery.
+    For single-text jokes, tries to split at a natural boundary to make 2 panels.
     """
+    from meme.characters import RAGE_CHARACTERS
+
     setup = joke.get("setup") or ""
     delivery = joke.get("delivery")
     text = joke.get("text", "")
@@ -45,16 +61,27 @@ def _build_fallback_panels(joke: dict) -> list[dict]:
     if delivery:
         setup_char = assign_character(setup, joke.get("category"))
         delivery_char = assign_character(delivery, joke.get("category"))
-        # Ensure we get two different characters if possible
         if setup_char == delivery_char:
-            # Shift delivery to a different character with matching mood
-            from meme.characters import RAGE_CHARACTERS
             keys = list(RAGE_CHARACTERS.keys())
             idx = keys.index(delivery_char) if delivery_char in keys else 0
             delivery_char = keys[(idx + 1) % len(keys)]
         return [
             {"character": setup_char, "speech": setup},
             {"character": delivery_char, "speech": delivery},
+        ]
+
+    # Try to split single-text into 2 panels at a natural boundary
+    part1, part2 = _split_text_at_boundary(text)
+    if part2:
+        char1 = assign_character(part1, joke.get("category"))
+        char2 = assign_character(part2, joke.get("category"))
+        if char1 == char2:
+            keys = list(RAGE_CHARACTERS.keys())
+            idx = keys.index(char2) if char2 in keys else 0
+            char2 = keys[(idx + 1) % len(keys)]
+        return [
+            {"character": char1, "speech": part1},
+            {"character": char2, "speech": part2},
         ]
 
     char = assign_character(text, joke.get("category"))

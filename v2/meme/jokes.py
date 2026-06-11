@@ -196,6 +196,61 @@ def _batch_fetch_jokeapi(category: str) -> list[dict]:
         return []
 
 
+def _fetch_official_joke(category: str) -> dict | None:
+    try:
+        if category and category.lower() in ("programming", "general"):
+            url = f"https://official-joke-api.appspot.com/jokes/{category.lower()}/random"
+        else:
+            url = "https://official-joke-api.appspot.com/jokes/random"
+            
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            
+        if isinstance(data, list) and len(data) > 0:
+            item = data[0]
+        elif isinstance(data, dict):
+            item = data
+        else:
+            return None
+            
+        return {
+            "source": "official_joke_api",
+            "category": item.get("type", category),
+            "setup": item.get("setup"),
+            "delivery": item.get("punchline"),
+            "text": f"{item.get('setup', '')} {item.get('punchline', '')}",
+            "seen_count": 0
+        }
+    except Exception:
+        return None
+
+
+def _fetch_groandeck(topic: str) -> dict | None:
+    try:
+        url = "https://groandeck.com/api/v1/random"
+        if topic and topic.lower() != "random":
+            url += f"?category={urllib.parse.quote(topic)}"
+            
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            
+        if not data.get("setup"):
+            return None
+            
+        return {
+            "source": "groandeck",
+            "category": data.get("tags", [topic])[0] if data.get("tags") else topic,
+            "setup": data.get("setup"),
+            "delivery": data.get("punchline"),
+            "text": f"{data.get('setup', '')} {data.get('punchline', '')}",
+            "seen_count": 0
+        }
+    except Exception:
+        return None
+
+
 def _fetch_icanhaz(topic: str):
     from urllib.parse import quote
     try:

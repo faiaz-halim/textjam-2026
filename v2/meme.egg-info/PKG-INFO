@@ -6,3 +6,4 @@ Author: Faiaz
 Requires-Python: >=3.9
 Requires-Dist: typer>=0.9.0
 Requires-Dist: rich>=13.0.0
+Requires-Dist: openai>=1.0.0

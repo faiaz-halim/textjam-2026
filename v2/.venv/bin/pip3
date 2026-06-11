@@ -1,4 +1,4 @@
-#!/Users/faiaz/Work/code/projects/textjam/v2/.venv/bin/python3
+#!/home/faiaz/Work/Projects/Code/textjam/textjam-2026/v2/.venv/bin/python3
 # -*- coding: utf-8 -*-
 import re
 import sys

@@ -1,10 +1,9 @@
-"""LLM integration for dynamic comic panel selection via omlx.
+"""LLM integration for dynamic comic panel selection via OpenRouter.
 
-Connects to a locally-running omlx OpenAI-compatible server to analyze
-joke structure and split it into panels. Character assignment is done
-by keyword analysis for reliability.
+Connects to the OpenRouter API to understand joke structure, split it into panels,
+choose appropriate rage comic characters, and generate conversation-style bubbles.
 
-When omlx is unavailable, consumers fall back to the keyword-based
+When OpenRouter is unavailable (e.g. no API key), consumers fall back to the keyword-based
 :func:`meme.characters.assign_character`.
 """
 
@@ -17,37 +16,42 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-OMLX_BASE_URL = "http://127.0.0.1:8000/v1"
-OMLX_MODEL = "Qwen2.5-1.5B"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 
-# Prompt focused purely on text splitting — character assignment is
-# handled by keyword analysis for reliability.
-PANEL_SPLIT_PROMPT = """Split the joke into 2 parts for a 2-panel comic strip.
-
-Part 1 = the setup or first sentence. Part 2 = the punchline or rest of the joke.
+PANEL_SPLIT_PROMPT = """Analyze the joke and create a 3-4 panel rage comic strip.
 
 Rules:
-- Copy speech text VERBATIM from the joke. Do NOT rephrase, summarize, or add reactions.
-- If the joke has SETUP and PUNCHLINE labels, use those.
-- If it's a single sentence, split into first half and second half at a natural boundary (comma, "but", "and", or after the first clause).
-- If it can't be split, repeat the full text in both parts.
+1. Understand the joke and break it into 3-4 comic panels with a natural flow.
+2. Each panel must use a DIFFERENT character from: troll_face, rage_guy, forever_alone, me_gusta, fuuuu, y_u_no, poker_face, not_bad, mad_face, derp, okay_guy, cereal_guy, oh_god_why.
+3. Write natural, humorous speech for each panel that builds the joke progressively:
+   - First panel: character sets up or introduces the topic
+   - Middle panels: character reacts, questions, or builds anticipation
+   - Final panel: character delivers the punchline or reacts to it
+4. Speech text should feel like a conversation between different characters reacting to the joke.
+5. NEVER repeat the same character in consecutive panels.
+6. NEVER explain the joke. ONLY output valid JSON.
 
 Output ONLY valid JSON:
-[{"part": "setup", "speech": "exact text"}, {"part": "punchline", "speech": "exact text"}]
+[{"character": "troll_face", "speech": "setup text"},
+ {"character": "y_u_no", "speech": "reaction or question"},
+ {"character": "derp", "speech": "escalation text"},
+ {"character": "forever_alone", "speech": "punchline or reaction"}]
 
-Examples:
+Example:
 
-Joke: SETUP: Why did the programmer quit his job?
-PUNCHLINE: Because he didn't get arrays.
-Output: [{"part": "setup", "speech": "Why did the programmer quit his job?"}, {"part": "punchline", "speech": "Because he didn't get arrays."}]
+Joke: What's red and bad for your teeth? A brick.
+Output: [{"character": "troll_face", "speech": "Hey, I've got a riddle for you."},
+         {"character": "y_u_no", "speech": "What's red and bad for your teeth?"},
+         {"character": "derp", "speech": "A brick! Hahaha!"},
+         {"character": "rage_guy", "speech": "THAT DOESN'T EVEN MAKE SENSE!"}]
 
-Joke: I told my wife she was drawing her eyebrows too high. She looked surprised.
-Output: [{"part": "setup", "speech": "I told my wife she was drawing her eyebrows too high."}, {"part": "punchline", "speech": "She looked surprised."}]
-
-Joke: What's orange and sounds like a parrot? A carrot.
-Output: [{"part": "setup", "speech": "What's orange and sounds like a parrot?"}, {"part": "punchline", "speech": "A carrot."}]
-
-No other text. No markdown. No explanation."""
+Joke: Why did the programmer quit his job? Because he didn't get arrays.
+Output: [{"character": "troll_face", "speech": "Why did the programmer quit his job?"},
+         {"character": "y_u_no", "speech": "I dunno, why?"},
+         {"character": "forever_alone", "speech": "Because he didn't get arrays."},
+         {"character": "rage_guy", "speech": "BOOOOO! That was terrible!"}]
+"""
 
 
 @dataclass
@@ -70,69 +74,106 @@ def _build_joke_text(joke: dict) -> str:
     text = joke.get("text", "")
 
     if setup and delivery:
-        return f"SETUP: {setup}\nPUNCHLINE: {delivery}"
+        return f"{setup} {delivery}"
     return text
 
 
-def _is_omlx_available() -> bool:
-    """Return ``True`` if the omlx server responds on the health endpoint."""
-    import urllib.request
-
-    base = OMLX_BASE_URL.replace("/v1", "")
-    try:
-        req = urllib.request.Request(base + "/health")
-        with urllib.request.urlopen(req, timeout=2):
-            return True
-    except Exception:
-        return False
+def _is_llm_configured() -> bool:
+    import os
+    return bool(os.environ.get("OPENROUTER_API_KEY"))
 
 
-def _list_omlx_models() -> list[str]:
-    """Return list of model IDs served by omlx."""
+JOKE_GENERATION_PROMPT = """Generate a brand new, highly original, and genuinely funny joke.
+Do not use classic or overused internet jokes. Be creative.
+Topic/Category constraints: {topic}
+
+Return ONLY valid JSON in this exact format:
+{{"setup": "The first part of the joke...", "delivery": "The punchline..."}}
+"""
+
+def generate_joke(topic: str) -> Optional[dict]:
+    """Generate a fresh joke using the LLM if configured."""
+    if not _is_llm_configured():
+        return None
+
     try:
         from openai import OpenAI
+        import os
+        from rich.console import Console
 
-        client = OpenAI(base_url=OMLX_BASE_URL, api_key="not-needed")
-        models = client.models.list()
-        return [m.id for m in models]
-    except Exception:
-        return []
+        client = OpenAI(
+            base_url=OPENROUTER_BASE_URL,
+            api_key=os.environ.get("OPENROUTER_API_KEY")
+        )
 
+        console = Console(stderr=True)
+        system_prompt = JOKE_GENERATION_PROMPT.format(topic=topic or "Any topic, make it funny")
+        
+        with console.status("Generating fresh joke via AI...", spinner="dots"):
+            response = client.chat.completions.create(
+                model=OPENROUTER_MODEL,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": "Generate a joke now."},
+                ],
+                temperature=0.9,
+                max_tokens=200,
+            )
+        raw = response.choices[0].message.content.strip()
+        
+        if "```" in raw:
+            parts = raw.split("```")
+            for part in parts:
+                part = part.strip()
+                if part.startswith("{") or part.startswith("json"):
+                    candidate = part.removeprefix("json").strip()
+                    if candidate.startswith("{"):
+                        raw = candidate
+                        break
+        
+        data = json.loads(raw)
+        if "setup" in data and "delivery" in data:
+            return {
+                "source": "llm",
+                "category": topic or "ai",
+                "setup": data["setup"],
+                "delivery": data["delivery"],
+                "text": f"{data['setup']} {data['delivery']}",
+                "seen_count": 0
+            }
+    except Exception as e:
+        logger.warning("LLM joke generation failed: %s", e)
+    return None
 
 def _call_llm(joke_text: str) -> Optional[str]:
     """Send the joke to the LLM and return the raw response text.
 
     Returns ``None`` when the server is unreachable or an error occurs.
     """
-    if not _is_omlx_available():
-        logger.info("omlx not available — skipping LLM panel selection")
-        return None
-
-    available = _list_omlx_models()
-    if OMLX_MODEL not in available:
-        logger.info(
-            "Expected model %r not found in omlx models (%s) — skipping LLM",
-            OMLX_MODEL,
-            ", ".join(available) if available else "none",
-        )
+    if not _is_llm_configured():
+        logger.info("OPENROUTER_API_KEY not set — skipping LLM panel selection")
         return None
 
     try:
         from openai import OpenAI
+        import os
         from rich.console import Console
 
-        client = OpenAI(base_url=OMLX_BASE_URL, api_key="not-needed")
+        client = OpenAI(
+            base_url=OPENROUTER_BASE_URL,
+            api_key=os.environ.get("OPENROUTER_API_KEY")
+        )
 
         console = Console(stderr=True)
         user_prompt = f"Joke:\n{joke_text}\n\nOutput:"
         with console.status("Analyzing joke structure...", spinner="dots"):
             response = client.chat.completions.create(
-                model=OMLX_MODEL,
+                model=OPENROUTER_MODEL,
                 messages=[
                     {"role": "system", "content": PANEL_SPLIT_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.1,
+                temperature=0.7,
                 max_tokens=512,
             )
         return response.choices[0].message.content.strip()
@@ -175,77 +216,39 @@ def _parse_json_array(text: str) -> Optional[list]:
     return None
 
 
-def _extract_speeches(parsed: list) -> list[str]:
-    """Extract speech text strings from a parsed LLM response.
-
-    Handles both the new split format (``{"part": ..., "speech": ...}``)
-    and the old format (``{"character": ..., "speech": ...}``).
-    """
-    speeches: list[str] = []
-    for item in parsed[:3]:
+def _extract_panels(parsed: list) -> list[JokePanel]:
+    panels: list[JokePanel] = []
+    for item in parsed[:4]:
         if not isinstance(item, dict):
             continue
         speech = item.get("speech") or item.get("speech_text")
+        char = item.get("character", "derp")
         if speech is not None:
             if not isinstance(speech, str):
                 speech = str(speech)
             speech = speech.strip().strip("\"'")
             if len(speech) > 1:
-                speeches.append(speech)
-    return speeches
-
-
-def _assign_characters(
-    speeches: list[str], topic: Optional[str] = None
-) -> list[JokePanel]:
-    """Assign characters to speech texts using keyword analysis.
-
-    Deduplicates characters if the same one is assigned to consecutive panels.
-    """
-    from meme.characters import assign_character
-
-    if not speeches:
-        return []
-
-    panels: list[JokePanel] = []
-    for speech in speeches:
-        char = assign_character(speech, topic)
-        panels.append(JokePanel(character=char, speech=speech))
-
-    # Deduplicate: if two adjacent panels have the same character, shift one
-    if len(panels) >= 2 and panels[0].character == panels[1].character:
-        from meme.characters import RAGE_CHARACTERS
-
-        keys = list(RAGE_CHARACTERS.keys())
-        idx = keys.index(panels[1].character) if panels[1].character in keys else 0
-        panels[1].character = keys[(idx + 1) % len(keys)]
-
+                panels.append(JokePanel(character=char, speech=speech))
     return panels
 
 
+def _split_text_at_boundary(text: str) -> tuple[str, str]:
+    """Split a single text into two parts at a natural boundary."""
+    for sep in ("?", "!", ".", ", but", ", and", ", so"):
+        idx = text.find(sep)
+        if idx != -1 and idx < len(text) - 2:
+            split_at = idx + len(sep)
+            first = text[:split_at].strip()
+            second = text[split_at:].strip()
+            if first and second and len(first) > 3 and len(second) > 3:
+                return first, second
+    return text, ""
+
+
 def select_panels(joke: dict) -> Optional[list[JokePanel]]:
-    """Select comic panels for *joke*.
-
-    For two-part jokes (setup + delivery), uses the existing structure
-    directly and assigns characters via keyword analysis.
-
-    For single-text jokes, asks the local LLM to split the text into
-    two natural parts, then assigns characters via keyword analysis.
-
-    Returns a list of :class:`JokePanel` instances, or ``None`` if no
-    splitting is possible.
-    """
     topic = joke.get("topic") or joke.get("category")
-
-    # For 2-part jokes, use existing structure — no LLM needed
-    setup = joke.get("setup")
-    delivery = joke.get("delivery")
-    if setup and delivery:
-        speeches: list[str] = [setup, delivery]
-        return _assign_characters(speeches, topic)
-
-    # Single-text joke — try LLM to split naturally
     joke_text = _build_joke_text(joke)
+    
     if not joke_text:
         return None
 
@@ -253,15 +256,28 @@ def select_panels(joke: dict) -> Optional[list[JokePanel]]:
     if raw:
         parsed = _parse_json_array(raw)
         if parsed:
-            speeches = _extract_speeches(parsed)
-            if len(speeches) >= 2:
+            panels = _extract_panels(parsed)
+            if len(panels) >= 2:
                 logger.info(
-                    "LLM split single-text joke into %d parts", len(speeches)
+                    "LLM produced %d panels with assigned characters", len(panels)
                 )
-                return _assign_characters(speeches, topic)
+                return panels
 
-    # LLM unavailable or failed — single panel with keyword character
+    # Fallback: split text at natural boundary for 2 panels
     from meme.characters import assign_character
+    part1, part2 = _split_text_at_boundary(joke_text)
+    if part2:
+        from meme.characters import RAGE_CHARACTERS
+        char1 = assign_character(part1, topic)
+        char2 = assign_character(part2, topic)
+        if char1 == char2:
+            keys = list(RAGE_CHARACTERS.keys())
+            idx = keys.index(char2) if char2 in keys else 0
+            char2 = keys[(idx + 1) % len(keys)]
+        return [
+            JokePanel(character=char1, speech=part1),
+            JokePanel(character=char2, speech=part2),
+        ]
 
     char = assign_character(joke_text, topic)
     return [JokePanel(character=char, speech=joke_text)]
