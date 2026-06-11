@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 ascii_chat.py — Terminal chat that generates ASCII art from your prompts.
-DeepSeek V4 Flash Free writes Python code that renders the art,
-then LM Studio (lfm2.5-vl-1.6b) verifies the output.
+Uses OpenRouter API (qwen/qwen3-coder:free) to write Python code
+that renders the art, then LM Studio (lfm2.5-vl-1.6b) verifies output.
 """
 
 import shutil
@@ -14,16 +14,18 @@ import urllib.request
 import tempfile
 from collections import Counter
 
-OPENCODE_BIN = "/home/faiaz/.opencode/bin/opencode"
+GENERATOR_MODEL = "opencode/deepseek-v4-flash-free"
 VERIFIER_MODEL = "lfm2.5-vl-1.6b"
 LMSTUDIO_URL = "http://localhost:1234/v1/chat/completions"
-MAX_ATTEMPTS = 8
+MAX_ATTEMPTS = 6
 
 CODE_PROMPT = (
-    "Write a simple Python script that prints ASCII art of {subject}. "
-    "Use only print() statements with string literals — no loops, no imports. "
-    "Make the art about 40 characters wide and 15-25 lines tall. "
-    "Use characters like / \\ | _ - . O o * + for outlines and details. "
+    "Write a detailed Python script that prints beautiful ASCII art of {subject}. "
+    "Use only print() statements with hardcoded string literals — no loops, no imports. "
+    "Make the art 45-55 characters wide and 20-30 lines tall with proper proportions. "
+    "Use a variety of characters for shading and outlines: @ % # * + = - . : O o M W w / \\ | _ ( ) [ ] {{ }}. "
+    "Draw recognizable outlines with distinctive features (eyes, nose, mouth, hair, limbs, etc). "
+    "Make it look like real detailed ASCII art, not a simple sketch. "
     "Output ONLY the Python code wrapped in a ```python block."
 )
 
@@ -66,18 +68,18 @@ def run_python_code(code):
                 pass
 
 
-def call_zen_binary(prompt_text):
+def call_zen_binary(prompt_text, model=GENERATOR_MODEL):
     try:
         env = {**os.environ, "HOME": "/home/faiaz"}
         result = subprocess.run(
-            [OPENCODE_BIN, "run", prompt_text,
+            ["/home/faiaz/.opencode/bin/opencode", "run", prompt_text,
              "--model", "opencode/deepseek-v4-flash-free"],
-            capture_output=True, text=True, timeout=300,
+            capture_output=True, text=True, timeout=120,
             env=env
         )
         raw = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', result.stdout + result.stderr)
         lines = raw.splitlines()
-        lines = [l for l in lines if not l.strip().startswith('> Sisyphus')]
+        lines = [l for l in lines if not l.strip().startswith(('> Sisyphus', '$ ', '```'))]
         return '\n'.join(lines).strip()
     except Exception as e:
         print(f"\n[Zen binary failed: {e}]\n")
@@ -165,12 +167,13 @@ def generate_ascii(prompt):
         if attempt == 1:
             prompt_text = CODE_PROMPT.format(subject=prompt)
         else:
-            prev_art_preview = art[:200] if art else "(none)"
+            prev_art_preview = art[:300] if art else "(none)"
             prompt_text = (
                 f"The previous Python code didn't produce recognizable ASCII art of \"{prompt}\".\n"
-                f"Write improved Python code that creates recognizable ASCII art of {prompt}.\n"
-                f"Use clearer outlines, distinctive features, and proper proportions.\n"
+                f"Write improved detailed Python code that creates beautiful ASCII art of {prompt}.\n"
+                f"Use more characters, better outlines, and distinctive features.\n"
                 f"Only use print() statements. No imports.\n"
+                f"Make it 45-55 characters wide and 20-30 lines tall.\n"
                 f"Output ONLY the Python code in a ```python block.\n\n"
                 f"Previous code:\n{code}\n\n"
                 f"Output of previous code:\n{prev_art_preview}"
@@ -211,7 +214,8 @@ def main():
     tw = shutil.get_terminal_size().columns
     print("=" * tw)
     print("  ASCII Art Generator")
-    print("  DeepSeek V4 Flash Free writes Python code \u2192 runs it \u2192 produces art")
+    print(f"  Generator: {GENERATOR_MODEL} (via OpenRouter)")
+    print(f"  Method: Model writes Python code \u2192 runs it \u2192 produces art")
     print(f"  Verification: {VERIFIER_MODEL} (via LM Studio)")
     print(f"  Max attempts per prompt: {MAX_ATTEMPTS}")
     print("  Type 'exit' or 'quit' to stop")
