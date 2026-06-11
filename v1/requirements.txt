@@ -1,0 +1,2 @@
+# No Python dependencies required.
+# Requires: opencode CLI (https://opencode.ai) with OpenCode Zen API key configured

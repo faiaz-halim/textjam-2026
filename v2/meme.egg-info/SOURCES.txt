@@ -1,0 +1,16 @@
+README.md
+pyproject.toml
+meme/__init__.py
+meme/__main__.py
+meme/characters.py
+meme/cli.py
+meme/comic.py
+meme/config.py
+meme/fallback.py
+meme/jokes.py
+meme.egg-info/PKG-INFO
+meme.egg-info/SOURCES.txt
+meme.egg-info/dependency_links.txt
+meme.egg-info/entry_points.txt
+meme.egg-info/requires.txt
+meme.egg-info/top_level.txt
